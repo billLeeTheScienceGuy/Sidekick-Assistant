@@ -90,6 +90,38 @@ class LocalizedActivitiesTest {
         assertEquals(Instant.parse("2026-10-25T01:30:00Z"), ActivityTiming.extract(source("내일 party at 8:30pm.")).single().activityStartAt)
         assertEquals(Instant.parse("2026-10-25T01:30:00Z"), ActivityTiming.extract(source("明天晚上8:30有派对。")).single().activityStartAt)
     }
+    @Test fun `Chinese minutes quarter hours and times of day are read exactly`() {
+        mapOf(
+            "明天晚上八点十五分有派对。" to "2026-10-25T01:15:00Z", "明天晚上八點十五分有派對。" to "2026-10-25T01:15:00Z",
+            "明天晚上八点一刻有派对。" to "2026-10-25T01:15:00Z", "明天晚上八点三刻有派对。" to "2026-10-25T01:45:00Z",
+            "明天晚上八点二十有派对。" to "2026-10-25T01:20:00Z", "明天晚上八点零五有派对。" to "2026-10-25T01:05:00Z",
+            "明天晚上八点五分有派对。" to "2026-10-25T01:05:00Z", "今晚八点有派对。" to "2026-10-24T01:00:00Z",
+            "明天中午一点有会议。" to "2026-10-24T18:00:00Z", "明天中午十二点有会议。" to "2026-10-24T17:00:00Z",
+            "明天中午有会议。" to "2026-10-24T17:00:00Z", "明天凌晨两点有会议。" to "2026-10-24T07:00:00Z",
+            "明天傍晚六点有派对。" to "2026-10-24T23:00:00Z", "明早八点有会议。" to "2026-10-24T13:00:00Z",
+        ).forEach { (text, utc) -> assertEquals(Instant.parse(utc), ActivityTiming.extract(source(text)).single().activityStartAt, text) }
+    }
+    @Test fun `Chinese day counts month days and weekdays name their own date`() {
+        mapOf(
+            "后天晚上八点有派对。" to "2026-10-26T01:00:00Z", "後天晚上八點有派對。" to "2026-10-26T01:00:00Z",
+            "大后天晚上八点有派对。" to "2026-10-27T01:00:00Z", "11月5号晚上八点有派对。" to "2026-11-06T02:00:00Z",
+            "十一月五日晚上八点有派对。" to "2026-11-06T02:00:00Z", "2026年12月25日晚上八点有派对。" to "2026-12-26T02:00:00Z",
+            "礼拜五晚上八点有派对。" to "2026-10-31T01:00:00Z", "明天晚上八点在3号楼有会议。" to "2026-10-25T01:00:00Z",
+        ).forEach { (text, utc) ->
+            val activity = ActivityTiming.extract(source(text)).single()
+            assertEquals(Instant.parse(utc), activity.activityStartAt, text)
+            assertFalse(activity.needsReview.contains("Date inferred"), text)
+        }
+        val monday = Instant.parse("2026-10-26T17:00:00Z")
+        for (text in listOf("下周五晚上八点有派对。", "下星期五晚上八点有派对。", "下礼拜五晚上八点有派对。"))
+            assertEquals(Instant.parse("2026-11-07T02:00:00Z"), ActivityTiming.extract(source(text).copy(capturedAt = monday)).single().activityStartAt, text)
+    }
+    @Test fun `unclear Chinese days and clocks are not guessed`() {
+        listOf("周末晚上八点有派对。", "明后天晚上八点有派对。", "下下周五晚上八点有派对。", "下个月晚上八点有派对。",
+            "5号晚上八点有派对。", "2月29号晚上八点有派对。", "明天晚上十二点有派对。", "明天晚上八点五有派对。",
+            "明天晚上八点十五分钟有派对。", "明天晚上八点三个人有派对。")
+            .forEach { assertTrue(ActivityTiming.extract(source(it)).isEmpty(), it) }
+    }
     @Test fun `another activity breaks local pronoun association`() {
         val activity = ActivityTiming.extract(source("내일 오후 8시에 파티가 있어요. 내일 오후 9시에 회의가 있어요. 자정에 끝나요."))
         assertEquals(2, activity.size)

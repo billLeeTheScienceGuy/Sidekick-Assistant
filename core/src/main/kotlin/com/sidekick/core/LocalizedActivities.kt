@@ -25,17 +25,32 @@ object LocalizedActivities {
     private val endMarker = rx("끝|종료|까지|结束|結束|到午夜|\\b(finit|finir|termine|terminer|jusqu['’]à|endet|enden|bis|законч[а-я]*|заверш[а-я]*|до|ends?|finishes|until|till)\\b")
     private val personal = rx("(?:저는|나는|제가|내가|전\\s|난\\s).*(?:갈|가요|갑니다|참석)|我(?:明天|今天|会|會|将|將|要|打算|计划|計劃|去|参加|參加)|\\b(?:je vais|je compte aller|j['’]ai rendez-vous|j['’]irai|je participerai|ich habe(?=\\s+(?:(?:morgen|heute|um|am|einen|\\d{1,2}(?::\\d{2})?|uhr)\\s+){0,8}termin\\b)|ich werde|ich gehe|ich nehme|у меня(?=\\s+(?:(?:завтра|сегодня|в|на|\\d{1,2}(?::\\d{2})?)\\s+){0,8}при[её]м\\b)|я пойду|я приду|я собираюсь|я буду)\\b")
     private val reported = rx("[\"“”«»「」『』]|말했|말하|라고|说|說|\\b(?:dit|disait|sagt|sagte|сказал[а-я]*|говорит)\\b")
-    private val nextDay = rx("내[ \\t]*일|明天|明晚|\\bdemain\\b|\\bmorgen\\b|\\bзавтра\\b|\\btomorrow\\b")
-    private val sameDay = rx("오늘|今天|今晚|\\baujourd['’]hui\\b|\\bce soir\\b|\\bheute\\b|\\bсегодня\\b|\\b(?:today|tonight)\\b")
+    private val nextDay = rx("내[ \\t]*일|明天|明晚|明早|\\bdemain\\b|\\bmorgen\\b|\\bзавтра\\b|\\btomorrow\\b")
+    private val sameDay = rx("오늘|今天|今晚|今早|\\baujourd['’]hui\\b|\\bce soir\\b|\\bheute\\b|\\bсегодня\\b|\\b(?:today|tonight)\\b")
     private val weekdays = listOf(
-        "월요일|星期一|周一|週一|\\blundi\\b|\\bmontag\\b|\\bпонедельник\\b|\\bmonday\\b",
-        "화요일|星期二|周二|週二|\\bmardi\\b|\\bdienstag\\b|\\bвторник\\b|\\btuesday\\b",
-        "수요일|星期三|周三|週三|\\bmercredi\\b|\\bmittwoch\\b|\\bсреду\\b|\\bwednesday\\b",
-        "목요일|星期四|周四|週四|\\bjeudi\\b|\\bdonnerstag\\b|\\bчетверг\\b|\\bthursday\\b",
-        "금요일|星期五|周五|週五|\\bvendredi\\b|\\bfreitag\\b|\\bпятницу\\b|\\bfriday\\b",
-        "토요일|星期六|周六|週六|\\bsamedi\\b|\\bsamstag\\b|\\bсубботу\\b|\\bsaturday\\b",
-        "일요일|星期日|星期天|周日|週日|\\bdimanche\\b|\\bsonntag\\b|\\bвоскресенье\\b|\\bsunday\\b",
+        "월요일|星期一|周一|週一|礼拜一|禮拜一|\\blundi\\b|\\bmontag\\b|\\bпонедельник\\b|\\bmonday\\b",
+        "화요일|星期二|周二|週二|礼拜二|禮拜二|\\bmardi\\b|\\bdienstag\\b|\\bвторник\\b|\\btuesday\\b",
+        "수요일|星期三|周三|週三|礼拜三|禮拜三|\\bmercredi\\b|\\bmittwoch\\b|\\bсреду\\b|\\bwednesday\\b",
+        "목요일|星期四|周四|週四|礼拜四|禮拜四|\\bjeudi\\b|\\bdonnerstag\\b|\\bчетверг\\b|\\bthursday\\b",
+        "금요일|星期五|周五|週五|礼拜五|禮拜五|\\bvendredi\\b|\\bfreitag\\b|\\bпятницу\\b|\\bfriday\\b",
+        "토요일|星期六|周六|週六|礼拜六|禮拜六|\\bsamedi\\b|\\bsamstag\\b|\\bсубботу\\b|\\bsaturday\\b",
+        "일요일|星期日|星期天|周日|週日|礼拜日|礼拜天|禮拜日|禮拜天|\\bdimanche\\b|\\bsonntag\\b|\\bвоскресенье\\b|\\bsunday\\b",
     ).map(::rx)
+    private const val CHINESE_NUMBER = "(?:\\d{1,2}|[零〇一二两兩三四五六七八九十]{1,3})"
+    // 11月5号, 2026年十一月五日. A past date without a year means next year.
+    private val chineseMonthDay = rx("(?:(\\d{4})\\s*年\\s*)?($CHINESE_NUMBER)\\s*月\\s*($CHINESE_NUMBER)\\s*[日号號]")
+    private val chineseDayCounts = listOf(rx("大后天|大後天") to 3L, rx("(?<![大明])(?:后天|後天)") to 2L)
+    // Spans and choices ("weekend", "tomorrow or the day after", "next month") and a day of an unnamed month ("5号").
+    private val chineseSpan = rx("周末|週末|明后天|明後天|今明|这两天|這兩天|过几天|過幾天|下下(?:个|個)?(?:周|週|星期|礼拜|禮拜)|下(?:个|個)月|月底|月初|年底")
+    private val chineseBareDay = rx("$CHINESE_NUMBER\\s*[号號](?![楼樓房门門线線馆館厅廳室码碼])")
+    private fun chineseUnresolved(text: String) = chineseSpan.containsMatchIn(text) ||
+        chineseBareDay.findAll(text).any { day -> chineseMonthDay.findAll(text).none { day.range.first in it.range } }
+    private fun chineseDate(match: MatchResult, today: LocalDate): LocalDate? = runCatching {
+        val month = number(match.groupValues[2])!!
+        val day = number(match.groupValues[3])!!
+        match.groupValues[1].toIntOrNull()?.let { return@runCatching LocalDate.of(it, month, day) }
+        LocalDate.of(today.year, month, day).takeUnless { it.isBefore(today) } ?: LocalDate.of(today.year + 1, month, day)
+    }.getOrNull()
     private val numberWords = mapOf("한" to 1, "두" to 2, "세" to 3, "네" to 4, "다섯" to 5, "여섯" to 6,
         "일곱" to 7, "여덟" to 8, "아홉" to 9, "열" to 10, "열한" to 11, "열두" to 12,
         "un" to 1, "deux" to 2, "trois" to 3, "quatre" to 4, "cinq" to 5, "six" to 6, "sept" to 7,
@@ -53,12 +68,35 @@ object LocalizedActivities {
     private val numeral = "(?:\\d{1,2}|[零〇一二两兩三四五六七八九十]{1,3}|" + numberWords.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) } + ")"
     private val germanEvening = rx("\\b(?:morgen|heute)\\s+abend\\s+um\\s+($numeral)(?![\\p{L}\\d:])")
     private val germanAttendance = rx("^ich bin\\s+(?:morgen|heute)\\s+abend\\s+um\\s+$numeral(?:\\s+uhr)?\\s+bei\\s+[^,;!?]{1,100}\\s+dabei[.!]?$")
-    private val hourPattern = rx("(?:(오전|오후|아침|저녁|밤|새벽|上午|下午|晚上|早上)\\s*)?($numeral)\\s*(시(?!간)|点|點|heures?|h(?![a-z])|uhr|час[а-я]*)(?:\\s*(반|半)|\\s*(\\d{1,2})\\s*(?:분|分)?)?(?:\\s*(du soir|du matin|abends|morgens|вечера|утра))?")
+    // Groups: 1 qualifier, 2 hour, 3 unit, 4 half, 5 quarter (一刻/三刻), 6 minutes, 7 minute unit, 8 trailing qualifier.
+    private val hourPattern = rx("(?:(오전|오후|아침|저녁|밤|새벽|上午|下午|中午|晚上|早上|早晨|凌晨|傍晚)\\s*)?($numeral)\\s*(시(?!간)|点|點|heures?|h(?![a-z])|uhr|час[а-я]*)(?:\\s*(반|半)|\\s*([一三])刻|\\s*(\\d{1,2}|[零〇一二两兩三四五六七八九十]{1,3})\\s*(분|分)?)?(?:\\s*(du soir|du matin|abends|morgens|вечера|утра))?")
+    private val pmWords = rx("오후|저녁|밤|下午|晚上|傍晚|soir|abends|вечера")
+    private val amWords = rx("오전|아침|새벽|上午|早上|早晨|凌晨|matin|morgens|утра")
+    private val chineseEvening = rx("晚上|傍晚")
+
+    /** Applies a time-of-day word to a 12-hour clock; null when the combination is unclear. */
+    private fun qualified(hour: Int, qualifier: String): Int? = when {
+        qualifier.contains("中午") -> when (hour) { 11, 12 -> hour; in 1..3 -> hour + 12; else -> null }
+        // 晚上十二点 is midnight, so which day it belongs to is unclear.
+        chineseEvening.containsMatchIn(qualifier) && hour == 12 -> null
+        pmWords.containsMatchIn(qualifier) -> if (hour in 1..12) hour % 12 + 12 else null
+        amWords.containsMatchIn(qualifier) -> if (hour in 1..12) hour % 12 else null
+        hour in 1..12 -> null // Do not guess morning versus evening.
+        else -> hour
+    }
+
+    /** Chinese-numeral minutes need 分, or a form that can only be minutes (十五, 二十, 零五). */
+    private fun chineseMinute(value: String, hasUnit: Boolean): Int? {
+        if (!hasUnit && '十' !in value && value.first() !in "零〇") return null
+        val minute = if (value.length > 1 && value.first() in "零〇") number(value.drop(1)) else number(value)
+        return minute?.takeIf { it in 0..59 }
+    }
     private val durationMarker = rx("동안|지속|持续|持續|\\b(?:dure|dauert|длится)\\b")
     private val duration = rx("($numeral)\\s*(시간|분|小时|小時|分钟|分鐘|heures?|minutes?|stunden?|minuten?|час[а-я]*|минут[а-я]*)")
     private val colon = rx("(?<!\\d)([01]?\\d|2[0-3]):([0-5]\\d)(?!\\d)")
     private val midnight = rx("자[ \\t]*정|午夜|\\bminuit\\b|\\bmitternacht\\b|\\bполноч[а-я]*\\b|\\bmidnight\\b")
-    private val noon = rx("정[ \\t]*오|中午|\\bmidi\\b|\\bmittag\\b|\\bполдень\\b|\\bnoon\\b")
+    // 中午 before a clock (中午一点) qualifies that clock instead of meaning 12:00.
+    private val noon = rx("정[ \\t]*오|中午(?!\\s*(?:$numeral\\s*[点點]|\\d{1,2}:))|\\bmidi\\b|\\bmittag\\b|\\bполдень\\b|\\bnoon\\b")
     private data class Clock(val time: LocalTime, val position: Int)
 
     private fun number(value: String): Int? {
@@ -85,8 +123,9 @@ object LocalizedActivities {
             if (!rx("^\\s*[ap]\\.?m").containsMatchIn(text.substring(match.range.last + 1))) {
                 var hour = match.groupValues[1].toInt()
                 val prefix = text.substring(maxOf(0, match.range.first - 5), match.range.first)
-                if (hour in 1..12 && rx("(?:오후|저녁|밤|下午|晚上)\\s*$").containsMatchIn(prefix)) hour = hour % 12 + 12
-                else if (hour in 1..12 && rx("(?:오전|아침|새벽|上午|早上)\\s*$").containsMatchIn(prefix)) hour %= 12
+                if (hour in 1..12 && rx("中午\\s*$").containsMatchIn(prefix)) { if (hour in 1..3) hour += 12 }
+                else if (hour in 1..12 && rx("(?:오후|저녁|밤|下午|晚上|傍晚|今晚|明晚)\\s*$").containsMatchIn(prefix)) hour = hour % 12 + 12
+                else if (hour in 1..12 && rx("(?:오전|아침|새벽|上午|早上|早晨|凌晨|今早|明早)\\s*$").containsMatchIn(prefix)) hour %= 12
                 values += Clock(LocalTime.of(hour, match.groupValues[2].toInt()), match.range.first)
             }
         }
@@ -103,13 +142,22 @@ object LocalizedActivities {
             if (hour in 1..12) values += Clock(LocalTime.of(hour % 12 + if (match.groupValues[2].equals("вечера", true)) 12 else 0, 0), match.range.first)
         }
         hourPattern.findAll(text).forEach { match ->
-            var hour = number(match.groupValues[2]) ?: return@forEach
-            val qualifier = match.groupValues[1] + match.groupValues[6] + if (rx("明晚\\s*$").containsMatchIn(text.substring(0, match.range.first))) "晚上" else ""
-            val pm = rx("오후|저녁|밤|下午|晚上|soir|abends|вечера").containsMatchIn(qualifier)
-            val am = rx("오전|아침|새벽|上午|早上|matin|morgens|утра").containsMatchIn(qualifier)
-            if (pm || am) { if (hour !in 1..12) return@forEach; hour = hour % 12 + if (pm) 12 else 0 }
-            else if (hour in 1..12) return@forEach // Do not guess morning versus evening.
-            val minute = if (match.groupValues[4].isNotEmpty()) 30 else match.groupValues[5].toIntOrNull() ?: 0
+            val before = text.substring(0, match.range.first)
+            val context = when {
+                rx("(?:明晚|今晚)\\s*$").containsMatchIn(before) -> "晚上"
+                rx("(?:明早|今早)\\s*$").containsMatchIn(before) -> "早上"
+                else -> ""
+            }
+            val hour = qualified(number(match.groupValues[2]) ?: return@forEach, match.groupValues[1] + match.groupValues[8] + context) ?: return@forEach
+            val minutes = match.groupValues[6]
+            val minute = when {
+                match.groupValues[4].isNotEmpty() -> 30
+                match.groupValues[5].isNotEmpty() -> if (match.groupValues[5] == "一") 15 else 45
+                minutes.isEmpty() -> 0
+                // 八点十五分钟 is a length, and 八点三个人 is a count: neither is a clock.
+                text.getOrNull(match.range.last + 1)?.let { it in "钟鐘个個位人" } == true -> return@forEach
+                else -> minutes.toIntOrNull() ?: chineseMinute(minutes, match.groupValues[7].isNotEmpty()) ?: return@forEach
+            }
             runCatching { LocalTime.of(hour, minute) }.getOrNull()?.let { values += Clock(it, match.range.first) }
         }
         germanEvening.findAll(text).forEach { match ->
@@ -124,20 +172,25 @@ object LocalizedActivities {
         rx("\\b\\d{4}-\\d{2}-\\d{2}\\b").findAll(text).forEach {
             candidates += runCatching { LocalDate.parse(it.value) }.getOrNull() ?: return null
         }
+        if (chineseUnresolved(text)) return null
+        chineseMonthDay.findAll(text).forEach { candidates += chineseDate(it, today) ?: return null }
+        chineseDayCounts.forEach { (pattern, days) -> if (pattern.containsMatchIn(text)) candidates += today.plusDays(days) }
         if (nextDay.containsMatchIn(text)) candidates += today.plusDays(1)
         if (sameDay.containsMatchIn(text)) candidates += today
-        val nextWeek = rx("다음\\s*주|下周|下週|semaine prochaine|nächste\\w* woche|следующей неделе").containsMatchIn(text)
+        val nextWeek = rx("다음\\s*주|下(?:个|個)?(?:周|週|星期|礼拜|禮拜)|semaine prochaine|nächste\\w* woche|следующей неделе").containsMatchIn(text)
         weekdays.forEachIndexed { i, day -> if (day.containsMatchIn(text)) candidates +=
             if (nextWeek) today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)).with(TemporalAdjusters.nextOrSame(DayOfWeek.of(i + 1)))
             else today.with(TemporalAdjusters.next(DayOfWeek.of(i + 1))) }
         return candidates.singleOrNull()
     }
-    private fun hasDate(text: String) = nextDay.containsMatchIn(text) || sameDay.containsMatchIn(text) || weekdays.any { it.containsMatchIn(text) } || rx("\\d{4}-\\d{2}-\\d{2}").containsMatchIn(text)
+    private val chineseDatePatterns = listOf(chineseMonthDay) + chineseDayCounts.map { it.first }
+    private fun hasDate(text: String) = nextDay.containsMatchIn(text) || sameDay.containsMatchIn(text) || weekdays.any { it.containsMatchIn(text) } ||
+        rx("\\d{4}-\\d{2}-\\d{2}").containsMatchIn(text) || chineseDatePatterns.any { it.containsMatchIn(text) } || chineseUnresolved(text)
     internal fun hasExplicitDate(text: String) = hasDate(text) || ArabicActivities.hasDate(text)
     internal fun timingFragment(text: String): Boolean {
         if (ArabicActivities.isArabic(text)) return ArabicActivities.timingFragment(text)
         var rest = text
-        val patterns = listOf(nextDay, sameDay, hourPattern, colon, midnight, noon, rx("\\d{4}-\\d{2}-\\d{2}")) + weekdays
+        val patterns = listOf(nextDay, sameDay, hourPattern, colon, midnight, noon, rx("\\d{4}-\\d{2}-\\d{2}")) + weekdays + chineseDatePatterns
         val found = patterns.any { it.containsMatchIn(text) }
         patterns.forEach { rest = it.replace(rest, " ") }
         return found && rest.replace(rx("\\b(?:at|on|à|au|um|в|на)\\b|[\\s,.!。]"), "").isEmpty()
@@ -150,7 +203,7 @@ object LocalizedActivities {
         val day = date(text, capturedAt.atZone(zone).toLocalDate())
         require(!hasDate(text) || day != null)
         val covered = BooleanArray(text.length)
-        val datePatterns = listOf(nextDay, sameDay, rx("\\d{4}-\\d{2}-\\d{2}")) + weekdays
+        val datePatterns = listOf(nextDay, sameDay, rx("\\d{4}-\\d{2}-\\d{2}")) + weekdays + chineseDatePatterns
         val clockPatterns = listOf(hourPattern, colon, midnight, noon,
             rx("\\b(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s*([ap])\\.?m\\.?(?!\\w)"), rx("($numeral)\\s+(вечера|утра)\\b"))
         fun mark(pattern: Regex) { pattern.findAll(text).forEach { match -> match.range.forEach { covered[it] = true } } }

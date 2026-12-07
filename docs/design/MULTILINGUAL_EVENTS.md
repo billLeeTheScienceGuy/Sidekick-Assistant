@@ -28,6 +28,26 @@ separate. Generic non-English promises, complex grammar, local month-name format
 every number-word form, cancellation/rescheduling and arbitrary coreference are not
 comprehensively supported. This is a bounded baseline, not general fluent reasoning.
 
+## Chinese dates and clocks
+
+Chinese clocks read Chinese-numeral minutes (八点十五分, 八点二十, 八点零五) and quarter
+hours (八点一刻, 八点三刻). Before this, these were silently saved as the full hour.
+A single-digit minute without 分 (八点五) is unclear, so the clock is not used.
+今晚/明晚, 傍晚, 凌晨, 早晨 and 明早 work as time-of-day words. 中午一点 is 1 pm,
+while 中午 alone is 12:00. 晚上十二点 stays unknown because the day it belongs to is unclear.
+
+Chinese plans can also name their own date:
+- day counts: 后天 (+2 days), 大后天 (+3 days)
+- month and day: 11月5号, 十一月五日, 2026年12月25日. A past date without a year
+  means next year.
+- 礼拜 weekdays
+- next-week forms: 下星期五, 下礼拜五
+
+Before this, these dates were missed, and the plan was given the next occurrence of
+its time with only a review note. Spans and choices (周末, 明后天, 下个月,
+下下周), and a day without a month (5号), make the date unknown, so no plan is
+suggested. Building and line numbers such as 3号楼 and 1号线 are not dates.
+
 ## Equivalent synthetic examples
 
 Each example means an informational party tomorrow at 20:00 at The James, ending

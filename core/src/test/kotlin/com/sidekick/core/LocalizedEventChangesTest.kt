@@ -63,6 +63,12 @@ class LocalizedEventChangesTest {
         for (timing in listOf("내일 9시", "明天9点", "demain à 9h", "morgen um 9 Uhr", "завтра в 9 часов", "demain à 21h ou 22h", "내일 오후 9시 아마", "2026-11-01 01:30", "2027-03-14 02:30"))
             assertNull(LocalizedActivities.changeStart(timing, previous, now, zone), timing)
     }
+    @Test fun `Chinese moves understand day counts and exact minutes`() {
+        assertEquals(Instant.parse("2026-10-30T02:15:00Z"), EventChange.parse("把会议改到后天晚上九点十五分。")!!.newStart(previous, now, zone))
+        assertEquals(Instant.parse("2026-11-06T03:00:00Z"), LocalizedActivities.changeStart("11月5号晚上9点", previous, now, zone))
+        for (timing in listOf("周末晚上9点", "明后天晚上9点", "5号晚上9点", "晚上九点五"))
+            assertNull(LocalizedActivities.changeStart(timing, previous, now, zone), timing)
+    }
     @Test fun `date only keeps clock and time only keeps date`() {
         assertEquals(previous, EventChange.parse("Перенеси встречу на завтра.")!!.newStart(previous, now, zone))
         assertEquals(Instant.parse("2026-10-29T02:00:00Z"), EventChange.parse("把会议改到晚上9点。")!!.newStart(previous, now, zone))
