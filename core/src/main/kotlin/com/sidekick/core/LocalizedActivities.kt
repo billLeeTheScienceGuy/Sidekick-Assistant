@@ -36,7 +36,7 @@ object LocalizedActivities {
     // English-only sentences stay with ActivityTiming; a Party may occur in German.
     private val foreign = rx("[가-힣\u3400-\u9fffА-Яа-яЁё]|\\b(demain|aujourd'hui|heures?|minuit|fête|réunion|dîner|anniversaire|rendez-vous|mariage|cours|konzert|abendessen|termin|unterricht|geburtstag|hochzeit|morgen|heute|uhr|endet|treffen|besprechung)\\b")
     private val negative = rx("없(?:어|다|어요|습니다)|(?<![가-힣])안\\s*(?:가|갈|해|할)|않|아니|취소|어제|아마|만약|没|沒|不|取消|昨天|可能|如果|\\b(pas|jamais|annulé|annulée|hier|peut-être|si|nicht|kein\\w*|abgesagt|gestern|vielleicht|falls|wenn|не|нет|отмен[а-я]*|вчера|возможно|если)\\b")
-    private val endMarker = rx("끝|종료|까지|结束|結束|到午夜|\\b(finit|finir|termine|terminer|jusqu['’]à|endet|enden|bis|законч[а-я]*|заверш[а-я]*|до|ends?|finishes|until|till)\\b")
+    private val endMarker = rx("끝|종료|까지|结束|結束|到午夜|散会|散會|下课|下課|\\b(finit|finir|termine|terminer|jusqu['’]à|endet|enden|bis|законч[а-я]*|заверш[а-я]*|до|ends?|finishes|until|till)\\b")
     private val personal = rx("(?:저는|나는|제가|내가|전\\s|난\\s).*(?:갈|가요|갑니다|참석)|我(?:明天|今天|会|會|将|將|要|打算|计划|計劃|去|参加|參加)|\\b(?:je vais|je compte aller|j['’]ai rendez-vous|j['’]irai|je participerai|ich habe(?=\\s+(?:(?:morgen|heute|um|am|einen|\\d{1,2}(?::\\d{2})?|uhr)\\s+){0,8}termin\\b)|ich werde|ich gehe|ich nehme|у меня(?=\\s+(?:(?:завтра|сегодня|в|на|\\d{1,2}(?::\\d{2})?)\\s+){0,8}при[её]м\\b)|я пойду|я приду|я собираюсь|я буду)\\b")
     private val reported = rx("[\"“”«»「」『』]|말했|말하|라고|说|說|\\b(?:dit|disait|sagt|sagte|сказал[а-я]*|говорит)\\b")
     private val nextDay = rx("내[ \\t]*일|明天|明晚|明早|\\bdemain\\b|\\bmorgen\\b|\\bзавтра\\b|\\btomorrow\\b")
@@ -106,7 +106,8 @@ object LocalizedActivities {
         return minute?.takeIf { it in 0..59 }
     }
     private val durationMarker = rx("동안|지속|持续|持續|\\b(?:dure|dauert|длится)\\b")
-    private val duration = rx("($numeral)\\s*(시간|분|小时|小時|分钟|分鐘|heures?|minutes?|stunden?|minuten?|час[а-я]*|минут[а-я]*)")
+    // Groups: 1 number, 2 半 after it (一个半小时), 3 半 alone (半小时), 4 unit. 个 is the Chinese counter (两个小时).
+    private val duration = rx("(?:($numeral)\\s*(?:个|個)?\\s*(半)?|(半)\\s*(?:个|個)?)\\s*(시간|분|小时|小時|分钟|分鐘|heures?|minutes?|stunden?|minuten?|час[а-я]*|минут[а-я]*)")
     private val colon = rx("(?<!\\d)([01]?\\d|2[0-3]):([0-5]\\d)(?!\\d)")
     private val midnight = rx("자[ \\t]*정|午夜|\\bminuit\\b|\\bmitternacht\\b|\\bполноч[а-я]*\\b|\\bmidnight\\b")
     // 中午 before a clock (中午一点) qualifies that clock instead of meaning 12:00.
@@ -130,6 +131,68 @@ object LocalizedActivities {
     internal fun recognitionNumberContext(text: String): String = listOf(hourPattern, colon, germanEvening).fold(text) { value, pattern -> pattern.replace(value, " ") }
 
     internal fun recognitionClocks(text: String): List<java.time.LocalTime> = runCatching { clocks(text).map { it.time } }.getOrDefault(emptyList())
+
+    /** The time-of-day words around an [hourPattern] match, including 今晚/明早 just before it. */
+    private fun qualifier(match: MatchResult, text: String): String {
+        val before = text.substring(0, match.range.first)
+        val context = when {
+            rx("(?:明晚|今晚)\\s*$").containsMatchIn(before) -> "晚上"
+            rx("(?:明早|今早)\\s*$").containsMatchIn(before) -> "早上"
+            else -> ""
+        }
+        return match.groupValues[1] + match.groupValues[8] + context
+    }
+
+    /** The spoken hour (not yet morning/evening) and minute of an [hourPattern] match; null when the minutes are unclear. */
+    private fun spokenClock(match: MatchResult, text: String): Pair<Int, Int>? {
+        val hour = number(match.groupValues[2]) ?: return null
+        val minutes = match.groupValues[6]
+        val minute = when {
+            match.groupValues[4].isNotEmpty() -> 30
+            match.groupValues[5].isNotEmpty() -> if (match.groupValues[5] == "一") 15 else 45
+            minutes.isEmpty() -> 0
+            // 八点十五分钟 is a length, and 八点三个人 is a count: neither is a clock.
+            text.getOrNull(match.range.last + 1)?.let { it in "钟鐘个個位人" } == true -> return null
+            else -> minutes.toIntOrNull() ?: chineseMinute(minutes, match.groupValues[7].isNotEmpty()) ?: return null
+        }
+        return hour to minute
+    }
+
+    /**
+     * Chinese 点 clocks with no 上午/下午 (五点). Alone they are unclear, but as the end of a plan
+     * with a known start they mean the next such clock after it. The time is the morning reading.
+     */
+    private fun bareChineseClocks(text: String): List<Clock> = hourPattern.findAll(text).mapNotNull { match ->
+        if (match.groupValues[3] !in setOf("点", "點") || qualifier(match, text).isNotEmpty()) return@mapNotNull null
+        val (hour, minute) = spokenClock(match, text) ?: return@mapNotNull null
+        if (hour !in 1..12 || minute !in 0..59) return@mapNotNull null
+        Clock(LocalTime.of(hour % 12, minute), match.range.first)
+    }.toList()
+
+    /** The first moment after [start] showing one of [times]; null if it is not a valid end. */
+    private fun nextAfter(start: Instant, times: List<LocalTime>, zone: ZoneId): Instant? = times.mapNotNull { time ->
+        runCatching {
+            val day = start.atZone(zone).toLocalDate()
+            at(day, time, zone).takeIf { it.isAfter(start) } ?: at(day.plusDays(1), time, zone)
+        }.getOrNull()
+    }.minOrNull()?.takeIf { runCatching { CalendarOverlap.validate(start.toEpochMilli(), it.toEpochMilli()) }.isSuccess }
+
+    private fun endingAt(start: Instant, clock: Clock, bare: Boolean, zone: ZoneId) =
+        nextAfter(start, if (bare) listOf(clock.time, clock.time.plusHours(12)) else listOf(clock.time), zone)
+
+    private val rangeLink = rx("\\s*(?:到|至|～|~|-|—|－)\\s*")
+    private data class RangeEnd(val clock: Clock, val bare: Boolean)
+
+    /** 下午三点到五点: the clock right after 到/至 is the end of the plan starting at the clock before it. */
+    private fun chineseRangeEnd(text: String): RangeEnd? {
+        val found = hourPattern.findAll(text).filter { it.groupValues[3] in setOf("点", "點") }.toList()
+        for ((first, second) in found.zipWithNext()) {
+            if (!rangeLink.matches(text.substring(first.range.last + 1, second.range.first))) continue
+            bareChineseClocks(text).firstOrNull { it.position == second.range.first }?.let { return RangeEnd(it, true) }
+            return clocks(text).firstOrNull { it.position == second.range.first }?.let { RangeEnd(it, false) }
+        }
+        return null
+    }
 
     private fun clocks(text: String): List<Clock> {
         val values = mutableListOf<Clock>()
@@ -156,22 +219,8 @@ object LocalizedActivities {
             if (hour in 1..12) values += Clock(LocalTime.of(hour % 12 + if (match.groupValues[2].equals("вечера", true)) 12 else 0, 0), match.range.first)
         }
         hourPattern.findAll(text).forEach { match ->
-            val before = text.substring(0, match.range.first)
-            val context = when {
-                rx("(?:明晚|今晚)\\s*$").containsMatchIn(before) -> "晚上"
-                rx("(?:明早|今早)\\s*$").containsMatchIn(before) -> "早上"
-                else -> ""
-            }
-            val hour = qualified(number(match.groupValues[2]) ?: return@forEach, match.groupValues[1] + match.groupValues[8] + context) ?: return@forEach
-            val minutes = match.groupValues[6]
-            val minute = when {
-                match.groupValues[4].isNotEmpty() -> 30
-                match.groupValues[5].isNotEmpty() -> if (match.groupValues[5] == "一") 15 else 45
-                minutes.isEmpty() -> 0
-                // 八点十五分钟 is a length, and 八点三个人 is a count: neither is a clock.
-                text.getOrNull(match.range.last + 1)?.let { it in "钟鐘个個位人" } == true -> return@forEach
-                else -> minutes.toIntOrNull() ?: chineseMinute(minutes, match.groupValues[7].isNotEmpty()) ?: return@forEach
-            }
+            val (raw, minute) = spokenClock(match, text) ?: return@forEach
+            val hour = qualified(raw, qualifier(match, text)) ?: return@forEach
             runCatching { LocalTime.of(hour, minute) }.getOrNull()?.let { values += Clock(it, match.range.first) }
         }
         germanEvening.findAll(text).forEach { match ->
@@ -250,16 +299,25 @@ object LocalizedActivities {
         if (negative.containsMatchIn(text)) return null
         if (durationMarker.containsMatchIn(text)) {
             val length = duration.find(text) ?: return null
-            val value = number(length.groupValues[1]) ?: return null
-            val minutes = rx("^(?:분|分钟|分鐘|minute|minuten|минут)").containsMatchIn(length.groupValues[2])
+            val unit = if (rx("^(?:분|分钟|分鐘|minute|minuten|минут)").containsMatchIn(length.groupValues[4])) 60L else 3600L
+            val whole = if (length.groupValues[3].isNotEmpty()) 0 else number(length.groupValues[1]) ?: return null
+            val half = length.groupValues[2].isNotEmpty() || length.groupValues[3].isNotEmpty()
             return runCatching {
-                val end = start.plusSeconds(value * if (minutes) 60L else 3600L)
+                val end = start.plusSeconds(whole * unit + if (half) unit / 2 else 0L)
                 CalendarOverlap.validate(start.toEpochMilli(), end.toEpochMilli()); end
             }.getOrNull()
         }
         if (!endMarker.containsMatchIn(text)) return null
-        if (alternatives.containsMatchIn(text) && clocks(text).size > 1) return null
-        val time = clocks(text).lastOrNull()?.time ?: return null
+        val bare = bareChineseClocks(text)
+        if (alternatives.containsMatchIn(text) && clocks(text).size + bare.size > 1) return null
+        val clock = clocks(text).lastOrNull()
+        // 五点结束 after a 3 pm start: the next 5 o'clock, if any date named is the start's own day.
+        bare.lastOrNull()?.takeIf { clock == null || it.position > clock.position }?.let { end ->
+            val startDay = start.atZone(source.zoneId).toLocalDate()
+            if (hasDate(text) && date(text, source.capturedAt.atZone(source.zoneId).toLocalDate()) != startDay) return null
+            return endingAt(start, end, bare = true, source.zoneId)
+        }
+        val time = clock?.time ?: return null
         return runCatching {
             val startDay = start.atZone(source.zoneId).toLocalDate()
             val explicit = date(text, source.capturedAt.atZone(source.zoneId).toLocalDate())
@@ -295,8 +353,12 @@ object LocalizedActivities {
             if (!foreign.containsMatchIn(sentence) || negative.containsMatchIn(sentence) || habitual.containsMatchIn(sentence) ||
                 sentence.endsWith('?') || sentence.endsWith('？') || chineseQuestion.containsMatchIn(sentence)) return@mapIndexedNotNull null
             val event = events.firstOrNull { it.pattern.containsMatchIn(sentence) } ?: return@mapIndexedNotNull null
-            val times = clocks(sentence)
-            if (times.isEmpty() || (times.size == 1 && endMarker.containsMatchIn(sentence))) return@mapIndexedNotNull null
+            val range = chineseRangeEnd(sentence)
+            val times = clocks(sentence).filter { it.position != range?.clock?.position }
+            val ending = endMarker.containsMatchIn(sentence)
+            // 下午三点开会，五点结束: a start clock followed by an end with no 上午/下午 of its own.
+            val bareEnd = ending && times.isNotEmpty() && bareChineseClocks(sentence).any { it.position > times.first().position }
+            if (times.isEmpty() || (times.size == 1 && ending && !bareEnd)) return@mapIndexedNotNull null
             if (times.size > 1 && (times.size != 2 || !endMarker.containsMatchIn(sentence) || alternatives.containsMatchIn(sentence))) return@mapIndexedNotNull null
             // Never skip an earlier unresolved clock to borrow a later statement's clear time.
             if (hourPattern.find(sentence)?.range?.first?.let { it < times.first().position } == true) return@mapIndexedNotNull null
@@ -308,7 +370,8 @@ object LocalizedActivities {
                 if (explicit == null && !value.isAfter(source.capturedAt)) value = at(localDay.plusDays(1), times.first().time, source.zoneId)
                 value.takeIf { it.isAfter(source.capturedAt) }
             }.getOrNull() ?: return@mapIndexedNotNull null
-            var end: Instant? = null
+            // 三点到五点或者六点: the start is clear but the end is a choice, so it stays unknown.
+            var end: Instant? = range?.takeUnless { alternatives.containsMatchIn(sentence) }?.let { endingAt(start, it.clock, it.bare, source.zoneId) }
             var venue = place(sentence)
             val evidence = mutableListOf(sentence)
             for (following in sentences.drop(index).take(24)) {

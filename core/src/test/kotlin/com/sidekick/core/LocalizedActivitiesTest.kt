@@ -147,6 +147,41 @@ class LocalizedActivitiesTest {
         assertEquals("meeting", LocalizedActivities.eventKey("Lunch meeting with Bob"))
         assertTrue(EventChange.parse("회의를 취소해줘.")!!.matches("Lunch meeting with Bob"))
     }
+    @Test fun `Chinese time ranges and end statements give the end time`() {
+        mapOf(
+            "明天下午三点到五点开会。" to "2026-10-24T22:00:00Z", "明天下午三点至五点开会。" to "2026-10-24T22:00:00Z",
+            "明天下午3点-5点开会。" to "2026-10-24T22:00:00Z", "明天下午三点到下午五点开会。" to "2026-10-24T22:00:00Z",
+            "明天下午三点开会，五点结束。" to "2026-10-24T22:00:00Z", "明天下午三点开会。五点结束。" to "2026-10-24T22:00:00Z",
+            "明天下午三点开会。下午五点散会。" to "2026-10-24T22:00:00Z", "明天下午三点开会，四点半结束。" to "2026-10-24T21:30:00Z",
+            "明天下午三点开会，持续两个小时。" to "2026-10-24T22:00:00Z", "明天下午三点开会，持续一个半小时。" to "2026-10-24T21:30:00Z",
+            "明天下午三点开会，持续半小时。" to "2026-10-24T20:30:00Z",
+        ).forEach { (text, utc) ->
+            val activity = ActivityTiming.extract(source(text)).single()
+            assertEquals(Instant.parse("2026-10-24T20:00:00Z"), activity.activityStartAt, text)
+            assertEquals(Instant.parse(utc), activity.activityEndAt, text)
+        }
+        // An end without 上午/下午 is the next such clock after the start, even past noon or midnight.
+        mapOf(
+            "明天上午十点到十二点上课。" to ("2026-10-24T15:00:00Z" to "2026-10-24T17:00:00Z"),
+            "明天上午九点上课。中午十二点下课。" to ("2026-10-24T14:00:00Z" to "2026-10-24T17:00:00Z"),
+            "明天晚上十点到十二点有派对。" to ("2026-10-25T03:00:00Z" to "2026-10-25T05:00:00Z"),
+            "明天晚上八点到一点有派对。" to ("2026-10-25T01:00:00Z" to "2026-10-25T06:00:00Z"),
+            "明天下午两点半到四点一刻面试。" to ("2026-10-24T19:30:00Z" to "2026-10-24T21:15:00Z"),
+        ).forEach { (text, times) ->
+            val activity = ActivityTiming.extract(source(text)).single()
+            assertEquals(Instant.parse(times.first), activity.activityStartAt, text)
+            assertEquals(Instant.parse(times.second), activity.activityEndAt, text)
+        }
+    }
+    @Test fun `unclear Chinese ends keep the start but not a guessed end`() {
+        for (text in listOf("明天下午三点到五点或者六点开会。", "明天下午三点开会，五点或者六点结束。", "明天下午三点开会。后天五点结束。", "明天下午三点到公司开会。")) {
+            val activity = ActivityTiming.extract(source(text)).single()
+            assertEquals(Instant.parse("2026-10-24T20:00:00Z"), activity.activityStartAt, text)
+            assertNull(activity.activityEndAt, text)
+        }
+        for (text in listOf("三点到五点开会。", "五点结束的会议，明天下午三点开始。"))
+            assertTrue(ActivityTiming.extract(source(text)).isEmpty(), text)
+    }
     @Test fun `another activity breaks local pronoun association`() {
         val activity = ActivityTiming.extract(source("내일 오후 8시에 파티가 있어요. 내일 오후 9시에 회의가 있어요. 자정에 끝나요."))
         assertEquals(2, activity.size)

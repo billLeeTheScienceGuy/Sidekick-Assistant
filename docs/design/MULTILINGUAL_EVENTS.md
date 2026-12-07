@@ -48,6 +48,27 @@ its time with only a review note. Spans and choices (周末, 明后天, 下个�
 下下周), and a day without a month (5号), make the date unknown, so no plan is
 suggested. Building and line numbers such as 3号楼 and 1号线 are not dates.
 
+## Chinese end times
+
+Ranges give an end time: 下午三点到五点, 三点至五点, 3点-5点, 三点到下午五点. End statements
+work too: 五点结束, 下午五点散会, 中午十二点下课. Lengths are read with the counter 个 and halves:
+持续两个小时, 一个半小时, 半小时.
+
+An end with no 上午/下午 of its own means the next such clock after the start:
+- 下午三点到五点 ends at 5 pm
+- 上午十点到十二点 ends at noon
+- 晚上八点到一点 ends at 1 am
+
+Chinese speakers usually say the time-of-day word only once, so this follows the
+start rather than guessing. A start clock with no time-of-day word (三点到五点) is still
+unclear, so no plan is suggested.
+
+These keep the start but leave the end unknown:
+- a choice of ends: 五点或者六点结束
+- an end on another day: 后天五点结束
+
+Before this, 下午三点开会，五点结束 and 三点到下午五点 gave no plan at all.
+
 ## Chinese plan words
 
 Chinese often names a plan by its verb rather than a noun, so these words also count
