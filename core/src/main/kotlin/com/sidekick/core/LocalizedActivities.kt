@@ -10,15 +10,29 @@ object LocalizedActivities {
     private val events = listOf(
         Word("party", rx("파[ \\t]*티|派对|派對|聚会|聚會|\\bfête\\b|\\bsoirée\\b|\\bparty\\b|вечеринк[а-я]*")),
         // 미팅/어포인트먼트 are everyday Korean loanwords, and what a Korean reading writes for English "meeting"/"appointment".
-        Word("meeting", rx("회[ \\t]*의|모임|미팅|会议|會議|\\bréunion\\b|\\btreffen\\b|\\bbesprechung\\b|встреч[а-я]*|совещани[а-я]*")),
+        // Chinese often names a plan by its verb: 开会 (hold a meeting), 上课 (attend class), 吃午饭 (eat lunch).
+        Word("meeting", rx("회[ \\t]*의|모임|미팅|会议|會議|开会|開會|例会|例會|\\bréunion\\b|\\btreffen\\b|\\bbesprechung\\b|встреч[а-я]*|совещани[а-я]*")),
         // English nouns count only inside a non-English sentence (see [foreign]); English-only text stays with ActivityTiming.
-        Word("appointment", rx("약속|진료|예약|치과|어포인트먼트|预约|預約|\\brendez-vous\\b|\\btermin\\b|при[её]м[а-я]*|\\b(?:appointment|dentist)\\b")),
-        Word("concert", rx("콘서트|공연|音乐会|音樂會|\\bconcert\\b|\\bkonzert\\b|концерт[а-я]*")),
-        Word("dinner", rx("저녁\\s*식사|저녁\\s*(?:을\\s*)?먹|晚餐|\\bdîner\\b|\\babendessen\\b|ужин[а-я]*")),
-        Word("class", rx("수업|课程|課程|\\bcours\\b|\\bunterricht\\b|урок[а-я]*")),
+        Word("appointment", rx("약속|진료|예약|치과|어포인트먼트|预约|預約|约会|約會|看医生|看醫生|看病|看牙|牙医|牙醫|门诊|門診|复诊|複診|\\brendez-vous\\b|\\btermin\\b|при[её]м[а-я]*|\\b(?:appointment|dentist)\\b")),
+        Word("concert", rx("콘서트|공연|音乐会|音樂會|演唱会|演唱會|\\bconcert\\b|\\bkonzert\\b|концерт[а-я]*")),
+        Word("dinner", rx("저녁\\s*식사|저녁\\s*(?:을\\s*)?먹|晚餐|晚饭|晚飯|\\bdîner\\b|\\babendessen\\b|ужин[а-я]*")),
+        Word("lunch", rx("午饭|午飯|午餐|中饭|中飯")),
+        Word("breakfast", rx("早饭|早飯|早餐")),
+        Word("meal", rx("吃饭|吃飯|聚餐")),
+        Word("class", rx("수업|课程|課程|上课|上課|补课|補課|\\bcours\\b|\\bunterricht\\b|урок[а-я]*")),
+        Word("interview", rx("面试|面試")),
+        Word("meetup", rx("见面|見面")),
+        Word("movie", rx("电影|電影")),
         Word("birthday", rx("생일|生日|\\banniversaire\\b|\\bgeburtstag\\b|день рождения")),
         Word("wedding", rx("결혼식|婚礼|婚禮|\\bmariage\\b|\\bhochzeit\\b|свадьб[а-я]*")),
     )
+    // English titles are typed by these words only. Newer Chinese-only types (lunch, movie...) would
+    // otherwise change the type of an existing English title such as "Lunch meeting".
+    private val englishKeys = rx("\\b(party|meeting|appointment|concert|dinner|class|birthday|wedding)\\b")
+    // A habit (我每天晚上七点吃饭, "I eat at 7 every evening") is not a one-off plan.
+    // Speech recognition often drops the question mark: 明天开会吗 is still a question.
+    private val chineseQuestion = rx("[吗嗎][。.!！\\s]*$")
+    private val habitual = rx("每(?:个|個)?(?:天|晚|周|週|星期|礼拜|禮拜|月|年)|天天|经常|經常|总是|總是|通常|平时|平時")
     // English-only sentences stay with ActivityTiming; a Party may occur in German.
     private val foreign = rx("[가-힣\u3400-\u9fffА-Яа-яЁё]|\\b(demain|aujourd'hui|heures?|minuit|fête|réunion|dîner|anniversaire|rendez-vous|mariage|cours|konzert|abendessen|termin|unterricht|geburtstag|hochzeit|morgen|heute|uhr|endet|treffen|besprechung)\\b")
     private val negative = rx("없(?:어|다|어요|습니다)|(?<![가-힣])안\\s*(?:가|갈|해|할)|않|아니|취소|어제|아마|만약|没|沒|不|取消|昨天|可能|如果|\\b(pas|jamais|annulé|annulée|hier|peut-être|si|nicht|kein\\w*|abgesagt|gestern|vielleicht|falls|wenn|не|нет|отмен[а-я]*|вчера|возможно|если)\\b")
@@ -220,7 +234,7 @@ object LocalizedActivities {
     fun eventKey(text: String): String? {
         ArabicActivities.kind(text)?.let { return it }
         val found = events.mapNotNull { word -> word.pattern.find(text)?.let { it.range.first to word.key } }.toMutableList()
-        rx("\\b(" + events.joinToString("|") { it.key } + ")\\b").findAll(text).forEach { found += it.range.first to it.value.lowercase() }
+        englishKeys.findAll(text).forEach { found += it.range.first to it.value.lowercase() }
         return found.minByOrNull { it.first }?.second
     }
     fun eventName(text: String): String? = ArabicActivities.name(text) ?: if (!hasEvent(text)) null else events.mapNotNull { it.pattern.find(text) }.minByOrNull { it.range.first }?.value
@@ -278,7 +292,8 @@ object LocalizedActivities {
         if (!source.processingAllowed || (source.speaker != Speaker.USER && !(informationalOnly && source.speaker == Speaker.OTHER))) return emptyList()
         val sentences = Sentences.split(source.text)
         return ArabicActivities.extract(source, informationalOnly) + sentences.mapIndexedNotNull { index, sentence ->
-            if (!foreign.containsMatchIn(sentence) || negative.containsMatchIn(sentence) || sentence.endsWith('?') || sentence.endsWith('？')) return@mapIndexedNotNull null
+            if (!foreign.containsMatchIn(sentence) || negative.containsMatchIn(sentence) || habitual.containsMatchIn(sentence) ||
+                sentence.endsWith('?') || sentence.endsWith('？') || chineseQuestion.containsMatchIn(sentence)) return@mapIndexedNotNull null
             val event = events.firstOrNull { it.pattern.containsMatchIn(sentence) } ?: return@mapIndexedNotNull null
             val times = clocks(sentence)
             if (times.isEmpty() || (times.size == 1 && endMarker.containsMatchIn(sentence))) return@mapIndexedNotNull null

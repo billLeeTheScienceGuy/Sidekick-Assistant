@@ -122,6 +122,31 @@ class LocalizedActivitiesTest {
             "明天晚上八点十五分钟有派对。", "明天晚上八点三个人有派对。")
             .forEach { assertTrue(ActivityTiming.extract(source(it)).isEmpty(), it) }
     }
+    @Test fun `common Chinese plan words are recognized`() {
+        mapOf(
+            "明天下午三点开会。" to "2026-10-24T20:00:00Z", "明天下午三點開會。" to "2026-10-24T20:00:00Z",
+            "明天上午九点上课。" to "2026-10-24T14:00:00Z", "明天中午十二点吃午饭。" to "2026-10-24T17:00:00Z",
+            "明天早上八点吃早餐。" to "2026-10-24T13:00:00Z", "明天晚上七点吃晚饭。" to "2026-10-25T00:00:00Z",
+            "明天晚上七点吃饭。" to "2026-10-25T00:00:00Z", "明天下午两点面试。" to "2026-10-24T19:00:00Z",
+            "明天下午四点看医生。" to "2026-10-24T21:00:00Z", "明天晚上七点见面。" to "2026-10-25T00:00:00Z",
+            "明天晚上八点看电影。" to "2026-10-25T01:00:00Z", "明天晚上八点有演唱会。" to "2026-10-25T01:00:00Z",
+        ).forEach { (text, utc) -> assertEquals(Instant.parse(utc), ActivityTiming.extract(source(text)).single().activityStartAt, text) }
+    }
+    @Test fun `Chinese habits questions and negations are not plans`() {
+        listOf("我每天晚上七点吃饭。", "我们通常下午三点开会。", "每个星期五晚上八点上课。", "明天下午三点开会吗",
+            "明天下午三点开会吗？", "明天下午三点不开会。", "我昨天下午三点开会了。")
+            .forEach { assertTrue(ActivityTiming.extract(source(it)).isEmpty(), it) }
+        assertEquals(1, ActivityTiming.extract(source("明天晚上八点有派对，每个人都会去。")).size)
+    }
+    @Test fun `Chinese plan words match saved events when cancelling`() {
+        assertTrue(EventChange.parse("取消开会。")!!.matches("明天下午三点有会议"))
+        assertTrue(EventChange.parse("取消开会。")!!.matches("Meeting with Alice tomorrow at 3pm"))
+        assertTrue(EventChange.parse("取消午饭。")!!.matches("明天中午十二点吃午饭"))
+        assertFalse(EventChange.parse("取消午饭。")!!.matches("Meeting with Alice tomorrow at 3pm"))
+        // Chinese-only types must not change the type of existing English titles.
+        assertEquals("meeting", LocalizedActivities.eventKey("Lunch meeting with Bob"))
+        assertTrue(EventChange.parse("회의를 취소해줘.")!!.matches("Lunch meeting with Bob"))
+    }
     @Test fun `another activity breaks local pronoun association`() {
         val activity = ActivityTiming.extract(source("내일 오후 8시에 파티가 있어요. 내일 오후 9시에 회의가 있어요. 자정에 끝나요."))
         assertEquals(2, activity.size)

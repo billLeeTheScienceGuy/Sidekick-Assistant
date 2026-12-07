@@ -48,6 +48,27 @@ its time with only a review note. Spans and choices (周末, 明后天, 下个�
 下下周), and a day without a month (5号), make the date unknown, so no plan is
 suggested. Building and line numbers such as 3号楼 and 1号线 are not dates.
 
+## Chinese plan words
+
+Chinese often names a plan by its verb rather than a noun, so these words also count
+as plans:
+
+| Type | Words |
+|---|---|
+| meeting | 开会, 例会 |
+| class | 上课, 补课 |
+| meals | 午饭/午餐, 早饭/早餐, 晚饭, 吃饭, 聚餐 |
+| appointment | 看医生, 看病, 看牙, 门诊, 约会 |
+| other | 面试, 见面, 电影, 演唱会 |
+
+For example, 明天下午三点开会 is a meeting tomorrow at 3 pm, and 取消开会 cancels a saved 会议
+or English "Meeting". The new types (lunch, movie, interview...) match Chinese wording
+only. They do not change how English titles are typed, so "Lunch meeting" is still a meeting.
+
+These are not plans:
+- habits: 每天, 每个星期, 通常, 经常, 平时
+- questions ending in 吗, even when speech recognition drops the question mark
+
 ## Equivalent synthetic examples
 
 Each example means an informational party tomorrow at 20:00 at The James, ending
